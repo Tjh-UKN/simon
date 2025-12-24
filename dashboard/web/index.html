@@ -1,0 +1,265 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Simon Dashboard</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="style.css?v=20251115" />
+  </head>
+  <body>
+    <div class="vscode-layout">
+      <div class="sidebar">
+        <div class="sidebar-header">
+          <div class="sidebar-title">
+            <span class="badge">Simon</span>
+            <h2>Dashboard</h2>
+          </div>
+          <button id="sidebar-toggle" class="sidebar-toggle" title="Toggle Sidebar">
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor">
+              <path d="M5 3L11 8L5 13V3Z"/>
+            </svg>
+          </button>
+        </div>
+        
+        <div class="sidebar-content">
+          <section class="control-panel">
+            <div class="input-group">
+              <label>Roots</label>
+              <div id="root-tab-list" class="root-tab-list"></div>
+            </div>
+            <div class="input-group">
+              <label for="root-dir">Root directory</label>
+              <div class="input-with-action">
+                <input type="text" id="root-dir" placeholder="C:/path/to/outputs" />
+                <button id="apply-root">Apply</button>
+              </div>
+            </div>
+            <div class="input-group">
+              <label>Root cache</label>
+              <div id="root-cache-list" class="root-cache-list"></div>
+            </div>
+            <div class="input-group">
+              <label for="stat-select">Statistic</label>
+              <select id="stat-select"></select>
+            </div>
+            <div class="input-group">
+              <label for="slug-select">Data source</label>
+              <select id="slug-select"></select>
+            </div>
+            <div class="input-group">
+              <label>Step selection</label>
+              <div id="trend-step-inputs" class="step-inputs">
+                <input type="number" id="trend-start-input" placeholder="Trend start" />
+                <input type="number" id="trend-end-input" placeholder="Trend end" />
+              </div>
+              <div id="heatmap-step-inputs" class="step-inputs" hidden>
+                <input type="number" id="heatmap-step-input" placeholder="Heatmap step" />
+              </div>
+              <p class="input-hint">Trend uses start/end range. Heatmap uses a single step.</p>
+            </div>
+            <div class="input-group">
+              <label for="sampling-toggle">Data density</label>
+              <label class="switch-control">
+                <input type="checkbox" id="sampling-toggle" />
+                <span id="sampling-toggle-text">Sampling enabled</span>
+              </label>
+              <p class="input-hint">Sampling shows representative 300 modules. Enable full data for precise views (virtual scroll keeps it responsive).</p>
+            </div>
+            <div class="input-group">
+              <label for="hierarchy-toggle">Hierarchy</label>
+              <button id="hierarchy-toggle" class="ghost">Enable Hierarchy</button>
+            </div>
+            <div id="hierarchy-panel" class="hierarchy-panel" hidden>
+              <div class="input-group">
+              </div>
+              <div class="input-group">
+                <label>Scope</label>
+              <div class="hierarchy-scope-toggle">
+                <button type="button" data-scope="descendants" class="active" aria-pressed="true">All descendants</button>
+                <button type="button" data-scope="children" aria-pressed="false">Direct children</button>
+              </div>
+            </div>
+              <div class="hierarchy-rank-selector">
+                <div class="selector-title">Ranks</div>
+                <div id="hierarchy-rank-options" class="hierarchy-rank-options"></div>
+              </div>
+              <div class="hierarchy-node-header">
+                <span>Nodes</span>
+                <button id="hierarchy-reset" type="button" class="ghost small">Reset</button>
+              </div>
+              <div id="hierarchy-node-list" class="hierarchy-node-list"></div>
+            </div>
+            <div class="input-group">
+              <label>&nbsp;</label>
+              <button id="refresh-index" class="ghost">Reindex</button>
+            </div>
+          </section>
+          
+          <div class="status-bar">
+            <div class="status-item">
+              <span class="status-label">Root:</span>
+              <span id="meta-root" class="status-value">Not set</span>
+            </div>
+            <div class="status-item">
+              <span class="status-label">Steps:</span>
+              <span id="meta-steps" class="status-value">0</span>
+            </div>
+            <div class="status-item">
+              <span class="status-label">Modules:</span>
+              <span id="meta-modules" class="status-value">0</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="main-content">
+        <div class="editor-header">
+          <div class="editor-header-main">
+            <h1>Training Metrics Dashboard</h1>
+            <p>Inspect your training metrics at a glance with cross-step trends and same-step heatmaps.</p>
+          </div>
+          <div class="editor-header-controls">
+            <div class="hierarchy-search-inline">
+              <label for="hierarchy-search">Node search</label>
+              <input
+                type="text"
+                id="hierarchy-search"
+                placeholder="Search nodes (space-separated keywords)"
+              />
+            </div>
+            <div id="hierarchy-breadcrumb" class="hierarchy-breadcrumb" hidden>
+              <button class="breadcrumb-home" title="Root level">🏠</button>
+              <span class="breadcrumb-separator">/</span>
+              <div class="breadcrumb-items"></div>
+            </div>
+          </div>
+        </div>
+        <div id="trend-progress" class="trend-progress" hidden>
+          <div class="trend-progress-track">
+            <div id="trend-progress-fill" class="trend-progress-fill"></div>
+          </div>
+          <span id="trend-progress-percent" class="trend-progress-percent">0%</span>
+          <span id="trend-progress-text" class="trend-progress-text"></span>
+        </div>
+
+        <div class="editor-tabs">
+          <div class="tab active" data-tab="trend">Trend</div>
+          <div class="tab" data-tab="heatmap">Heatmap</div>
+        </div>
+        
+        <div class="editor-content">
+          <div class="tab-pane active" data-tab="trend">
+            <section class="card trend-card">
+              <header class="card-header">
+                <div>
+                  <h2>Cross-step Trend</h2>
+                  <p id="trend-caption">Select a statistic to draw the raw curve of every module.</p>
+                </div>
+                <div class="card-meta">
+                  <span id="trend-source-label">Source: Auto</span>
+                  <span id="trend-series-count">0 series</span>
+                  <button id="trend-refresh" class="ghost small" type="button">Load Trend</button>
+                </div>
+              </header>
+              <div class="trend-stage">
+                <canvas id="trend-chart" height="380"></canvas>
+              </div>
+              <div id="trend-legend" class="trend-legend" hidden></div>
+              <div id="trend-empty" class="empty" hidden>No trend data available.</div>
+            </section>
+          </div>
+          
+          <div class="tab-pane" data-tab="heatmap">
+            <section class="card heatmap-card">
+              <header class="card-header">
+                <div>
+                  <h2>Same-step Heatmap</h2>
+                  <p id="heatmap-caption">Values are grouped by module (rows) and rank (columns).</p>
+                </div>
+                <div class="card-meta">
+                  <span id="heatmap-source-label">Source: Auto</span>
+                  <span id="heatmap-summary">No step selected</span>
+                  <button id="heatmap-refresh" class="ghost small" type="button">Load Heatmap</button>
+                </div>
+              </header>
+              <div class="heatmap-tools">
+                <div class="heatmap-order">
+                  <label>Module order</label>
+                  <div class="order-controls">
+                    <input
+                      type="text"
+                      id="module-move-source"
+                      list="module-name-list"
+                      placeholder="Move module"
+                    />
+                    <input
+                      type="text"
+                      id="module-move-target"
+                      list="module-name-list"
+                      placeholder="After module (optional)"
+                    />
+                    <button id="module-move-btn" class="ghost small" type="button">Move</button>
+                    <button id="module-order-reset" class="ghost small" type="button">Reset</button>
+                  </div>
+                  <p class="input-hint">Move the source module after the target. Leave target empty to move to the front.</p>
+                  <datalist id="module-name-list"></datalist>
+                </div>
+              </div>
+              <div class="heatmap-wrapper">
+                <table id="heatmap-table">
+                  <thead></thead>
+                  <tbody></tbody>
+                </table>
+                <div id="heatmap-empty" class="empty" hidden>No heatmap data for the selected step.</div>
+              </div>
+              <div class="step-trend-panel">
+                <div class="step-trend-header">
+                  <div>
+                    <h3>Single-step Trend</h3>
+                    <p id="step-trend-caption">Average value across ranks per module.</p>
+                  </div>
+                  <div class="card-meta">
+                    <span id="step-trend-summary">No step selected</span>
+                  </div>
+                </div>
+                <div class="step-trend-stage">
+                  <canvas id="step-trend-chart" height="360"></canvas>
+                </div>
+                <div id="step-trend-legend" class="step-trend-legend" hidden></div>
+                <div id="step-trend-empty" class="empty" hidden>No step data available.</div>
+              </div>
+            </section>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div id="progress-overlay" class="progress-overlay" hidden aria-live="assertive" aria-modal="true" role="alertdialog">
+      <div class="progress-card">
+        <div class="progress-header">
+          <div>
+            <p class="progress-eyebrow">Please wait</p>
+            <h3 id="progress-title">Applying changes</h3>
+          </div>
+          <span id="progress-percent">0%</span>
+        </div>
+        <div class="progress-bar">
+          <div id="progress-bar-fill"></div>
+        </div>
+        <p id="progress-message">Preparing...</p>
+        <div class="progress-actions">
+          <button id="progress-cancel" type="button" class="ghost">Cancel</button>
+        </div>
+      </div>
+    </div>
+
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+    <script src="app.js?v=20251115" defer></script>
+  </body>
+</html>
