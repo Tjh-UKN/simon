@@ -686,6 +686,13 @@ button:disabled {
   text-align: right;
 }
 
+.legend-filter-input {
+  min-width: 240px;
+  padding: 8px 12px;
+  font-size: 0.85rem;
+  background: rgba(15, 23, 42, 0.7);
+}
+
 #trend-chart {
   width: 100%;
   max-height: 380px;
@@ -755,6 +762,11 @@ button:disabled {
   display: flex;
   align-items: stretch;
   gap: 8px;
+}
+
+.trend-legend-entry.filtered-out .legend-toggle,
+.trend-legend-entry.filtered-out .legend-focus {
+  opacity: 0.35;
 }
 
 .trend-legend .legend-toggle {
@@ -917,13 +929,31 @@ button:disabled {
   background: rgba(15, 23, 42, 0.6);
   color: var(--text);
   font-size: 0.85rem;
-  cursor: pointer;
+  cursor: grab;
   transition: background 0.2s ease, border-color 0.2s ease, opacity 0.2s ease;
 }
 
 .step-trend-legend .legend-entry:hover {
   background: rgba(56, 189, 248, 0.18);
   border-color: rgba(148, 163, 184, 0.35);
+}
+
+.step-trend-legend .legend-entry.dragging {
+  opacity: 0.6;
+  cursor: grabbing;
+}
+
+.step-trend-legend .legend-entry[data-drag-over="true"] {
+  border-color: rgba(56, 189, 248, 0.9);
+  box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.35);
+}
+
+.step-trend-legend .legend-entry[data-drag-over="true"][data-drop="after"] {
+  box-shadow: inset 0 -2px 0 rgba(56, 189, 248, 0.75);
+}
+
+.step-trend-legend .legend-entry[data-drag-over="true"][data-drop="before"] {
+  box-shadow: inset 0 2px 0 rgba(56, 189, 248, 0.75);
 }
 
 .step-trend-legend .legend-entry[data-focused="true"] {

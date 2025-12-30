@@ -133,6 +133,14 @@
                 placeholder="Search nodes (space-separated keywords)"
               />
             </div>
+            <div class="hierarchy-search-inline">
+              <label for="module-blacklist">Module blacklist</label>
+              <input
+                type="text"
+                id="module-blacklist"
+                placeholder="Exclude modules (space-separated keywords)"
+              />
+            </div>
             <div id="hierarchy-breadcrumb" class="hierarchy-breadcrumb" hidden>
               <button class="breadcrumb-home" title="Root level">🏠</button>
               <span class="breadcrumb-separator">/</span>
@@ -164,6 +172,13 @@
                 <div class="card-meta">
                   <span id="trend-source-label">Source: Auto</span>
                   <span id="trend-series-count">0 series</span>
+                  <input
+                    type="text"
+                    id="legend-filter"
+                    class="legend-filter-input"
+                    placeholder="Legend filter (space-separated keywords)"
+                    aria-label="Legend filter"
+                  />
                   <button id="trend-refresh" class="ghost small" type="button">Load Trend</button>
                 </div>
               </header>
@@ -188,29 +203,6 @@
                   <button id="heatmap-refresh" class="ghost small" type="button">Load Heatmap</button>
                 </div>
               </header>
-              <div class="heatmap-tools">
-                <div class="heatmap-order">
-                  <label>Module order</label>
-                  <div class="order-controls">
-                    <input
-                      type="text"
-                      id="module-move-source"
-                      list="module-name-list"
-                      placeholder="Move module"
-                    />
-                    <input
-                      type="text"
-                      id="module-move-target"
-                      list="module-name-list"
-                      placeholder="After module (optional)"
-                    />
-                    <button id="module-move-btn" class="ghost small" type="button">Move</button>
-                    <button id="module-order-reset" class="ghost small" type="button">Reset</button>
-                  </div>
-                  <p class="input-hint">Move the source module after the target. Leave target empty to move to the front.</p>
-                  <datalist id="module-name-list"></datalist>
-                </div>
-              </div>
               <div class="heatmap-wrapper">
                 <table id="heatmap-table">
                   <thead></thead>

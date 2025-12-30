@@ -25,6 +25,9 @@ const state = {
   hierarchyScope: "descendants",
   nodeSearchQuery: "",
   nodeSearchLoading: false,
+  moduleBlacklistQuery: "",
+  legendFilterQuery: "",
+  legendFilterSnapshot: null,
   trendModules: [],
   trendSeries: [],
   trendTailPending: false,
@@ -42,6 +45,7 @@ const state = {
   trendNeedsRefresh: false,
   heatmapMeta: null,
   heatmapRows: [],
+  heatmapRowsRaw: [],
   heatmapTailPending: false,
   heatmapNeedsRefresh: false,
   heatmapRanks: [],
@@ -59,6 +63,8 @@ const state = {
 let trendRequestCounter = 0;
 let heatmapRequestCounter = 0;
 let nodeSearchRefreshTimer = null;
+let moduleBlacklistRefreshTimer = null;
+let legendFilterRefreshTimer = null;
 let trendViewportReloadTimer = null;
 let trendProgressHideTimer = null;
 
@@ -710,6 +716,7 @@ function resetDashboardState() {
   state.trendNeedsRefresh = false;
   state.heatmapMeta = null;
   state.heatmapRows = [];
+  state.heatmapRowsRaw = [];
   state.heatmapTailPending = false;
   state.heatmapNeedsRefresh = false;
   state.heatmapRanks = [];
@@ -755,10 +762,21 @@ function resetDashboardState() {
   state.hierarchyScope = "descendants";
   state.nodeSearchQuery = "";
   state.nodeSearchLoading = false;
+  state.moduleBlacklistQuery = "";
+  state.legendFilterQuery = "";
+  state.legendFilterSnapshot = null;
   state.trendModules = [];
   if (nodeSearchRefreshTimer !== null) {
     clearTimeout(nodeSearchRefreshTimer);
     nodeSearchRefreshTimer = null;
+  }
+  if (moduleBlacklistRefreshTimer !== null) {
+    clearTimeout(moduleBlacklistRefreshTimer);
+    moduleBlacklistRefreshTimer = null;
+  }
+  if (legendFilterRefreshTimer !== null) {
+    clearTimeout(legendFilterRefreshTimer);
+    legendFilterRefreshTimer = null;
   }
 
   const hierarchyToggle = $("hierarchy-toggle");
@@ -778,6 +796,14 @@ function resetDashboardState() {
   const hierarchySearchInput = $("hierarchy-search");
   if (hierarchySearchInput) {
     hierarchySearchInput.value = "";
+  }
+  const moduleBlacklistInput = $("module-blacklist");
+  if (moduleBlacklistInput) {
+    moduleBlacklistInput.value = "";
+  }
+  const legendFilterInput = $("legend-filter");
+  if (legendFilterInput) {
+    legendFilterInput.value = "";
   }
   updateHierarchyControls();
   updateHierarchyBreadcrumb();
@@ -1189,10 +1215,13 @@ function snapshotActiveSession() {
     hierarchyScope: state.hierarchyScope,
     hierarchySelectedRanks: [...(state.hierarchySelectedRanks || [])],
     nodeSearchQuery: state.nodeSearchQuery || "",
+    moduleBlacklistQuery: state.moduleBlacklistQuery || "",
+    legendFilterQuery: state.legendFilterQuery || "",
     trendSeries: state.trendSeries ? [...state.trendSeries] : [],
     trendMeta: state.trendMeta ? { ...state.trendMeta } : null,
     trendModules: state.trendModules ? [...state.trendModules] : [],
     heatmapRows: state.heatmapRows ? [...state.heatmapRows] : [],
+    heatmapRowsRaw: state.heatmapRowsRaw ? [...state.heatmapRowsRaw] : [],
     heatmapMeta: state.heatmapMeta ? { ...state.heatmapMeta } : null,
     heatmapRanks: state.heatmapRanks ? [...state.heatmapRanks] : [],
     heatmapScale: state.heatmapScale ? { ...state.heatmapScale } : null,
@@ -1248,6 +1277,9 @@ function applySessionFilters(session) {
   state.hierarchyScope = session.hierarchyScope || state.hierarchyScope;
   state.hierarchySelectedRanks = [...(session.hierarchySelectedRanks || [])];
   state.nodeSearchQuery = session.nodeSearchQuery || "";
+  state.moduleBlacklistQuery = session.moduleBlacklistQuery || "";
+  state.legendFilterQuery = session.legendFilterQuery || "";
+  state.legendFilterSnapshot = null;
 
   updateSlugSelect();
   updateTrendRangeInputs();
@@ -1259,6 +1291,10 @@ function applySessionFilters(session) {
   renderHierarchyNodes();
   updateHierarchyBreadcrumb();
   syncSamplingToggle();
+  const legendFilterInput = $("legend-filter");
+  if (legendFilterInput) {
+    legendFilterInput.value = state.legendFilterQuery || "";
+  }
 }
 
 function applySessionCaches(session) {
@@ -1274,13 +1310,19 @@ function applySessionCaches(session) {
     markTrendNeedsRefresh();
   }
 
-  const hasHeatmap = Array.isArray(session.heatmapRows) && session.heatmapRows.length;
+  const rawRows =
+    Array.isArray(session.heatmapRowsRaw) && session.heatmapRowsRaw.length
+      ? session.heatmapRowsRaw
+      : Array.isArray(session.heatmapRows)
+        ? session.heatmapRows
+        : [];
+  const hasHeatmap = rawRows.length > 0;
+  state.heatmapRowsRaw = rawRows.slice();
+  state.heatmapRanks = session.heatmapRanks || [];
+  state.heatmapMeta = session.heatmapMeta || null;
   if (hasHeatmap) {
-    renderHeatmap({
-      rows: session.heatmapRows,
-      ranks: session.heatmapRanks || [],
-      meta: session.heatmapMeta || null,
-    });
+    syncModuleOrderWithRows(state.heatmapRowsRaw);
+    applyModuleBlacklistToHeatmap();
   } else {
     renderHeatmap(null);
     markHeatmapNeedsRefresh();
@@ -2070,6 +2112,42 @@ function applyTrendHighlight(chart) {
   chart.update();
 }
 
+function applyLegendFilter(chart) {
+  if (!chart || !chart.data || !Array.isArray(chart.data.datasets)) {
+    return;
+  }
+  const tokens = legendFilterTokens();
+  const lineDatasets = chart.data.datasets.filter((dataset) => dataset._trendRole !== "nonFinite");
+  const lineCount = lineDatasets.length;
+  if (!tokens.length) {
+    if (Array.isArray(state.legendFilterSnapshot) && state.legendFilterSnapshot.length === lineCount) {
+      lineDatasets.forEach((_dataset, idx) => {
+        const visible = !!state.legendFilterSnapshot[idx];
+        chart.setDatasetVisibility(idx, visible);
+        const markerIndex = idx + lineCount;
+        if (markerIndex < chart.data.datasets.length) {
+          chart.setDatasetVisibility(markerIndex, visible);
+        }
+      });
+      chart.update("none");
+    }
+    state.legendFilterSnapshot = null;
+    return;
+  }
+  if (!Array.isArray(state.legendFilterSnapshot) || state.legendFilterSnapshot.length !== lineCount) {
+    state.legendFilterSnapshot = lineDatasets.map((_dataset, idx) => chart.isDatasetVisible(idx));
+  }
+  lineDatasets.forEach((dataset, idx) => {
+    const match = isLegendMatch(dataset.label || "", tokens);
+    chart.setDatasetVisibility(idx, match);
+    const markerIndex = idx + lineCount;
+    if (markerIndex < chart.data.datasets.length) {
+      chart.setDatasetVisibility(markerIndex, match);
+    }
+  });
+  chart.update("none");
+}
+
 function renderTrendLegend(chart) {
   const container = $("trend-legend");
   if (!container) return;
@@ -2080,6 +2158,7 @@ function renderTrendLegend(chart) {
     return;
   }
 
+  const filterTokens = legendFilterTokens();
   const entries = chart.data.datasets
     .map((dataset, index) => ({ dataset, index }))
     .filter((entry) => entry.dataset._trendRole !== "nonFinite");
@@ -2088,6 +2167,9 @@ function renderTrendLegend(chart) {
   entries.forEach(({ dataset, index }) => {
     const entry = document.createElement("div");
     entry.className = "trend-legend-entry";
+    if (filterTokens.length && !isLegendMatch(dataset.label || "", filterTokens)) {
+      entry.classList.add("filtered-out");
+    }
 
     const button = document.createElement("button");
     button.type = "button";
@@ -2461,6 +2543,7 @@ function renderTrend(payload, options = {}) {
   }
   attachTrendBrush(state.trendChart);
   applyTrendViewport(state.trendChart, state.trendViewport);
+  applyLegendFilter(state.trendChart);
   applyTrendHighlight(state.trendChart);
   renderTrendLegend(state.trendChart);
   renderHierarchyNodes();
@@ -2475,6 +2558,7 @@ async function loadHeatmap(options = {}) {
     if (!state.hasData) {
       state.heatmapMeta = null;
       state.heatmapRows = [];
+      state.heatmapRowsRaw = [];
       state.heatmapTailPending = false;
       renderHeatmap(null);
       if (empty) {
@@ -2487,6 +2571,7 @@ async function loadHeatmap(options = {}) {
     if (!state.selectedStat || state.selectedStep == null) {
       state.heatmapMeta = null;
       state.heatmapRows = [];
+      state.heatmapRowsRaw = [];
       state.heatmapTailPending = false;
       if (empty) empty.hidden = false;
       renderHeatmap(null);
@@ -2496,6 +2581,7 @@ async function loadHeatmap(options = {}) {
     const baseParams = buildHeatmapRequestParams();
     const requestId = ++heatmapRequestCounter;
     state.heatmapRows = [];
+    state.heatmapRowsRaw = [];
     state.heatmapTailPending = false;
     setHeatmapLoading(true, "Loading heatmap...", "initial");
     try {
@@ -2510,7 +2596,7 @@ async function loadHeatmap(options = {}) {
       if (payload?.meta?.has_more) {
         const nextOffset = Number.isFinite(payload.meta.next_offset)
           ? Number(payload.meta.next_offset)
-          : state.heatmapRows.length;
+          : state.heatmapRowsRaw.length;
         state.heatmapTailPending = true;
         startHeatmapTailFetch(baseParams, nextOffset, requestId, fetchInit);
       } else {
@@ -2525,6 +2611,7 @@ async function loadHeatmap(options = {}) {
       console.error(error);
       state.heatmapMeta = null;
       state.heatmapRows = [];
+      state.heatmapRowsRaw = [];
       state.heatmapTailPending = false;
       renderHeatmap(null);
       if (empty) {
@@ -2545,8 +2632,11 @@ async function loadHeatmap(options = {}) {
 function applyHeatmapChunk(payload, options = {}) {
   const { append = false } = options;
   const rows = Array.isArray(payload?.rows) ? payload.rows : [];
-  let merged = append && state.heatmapRows.length ? state.heatmapRows.concat(rows) : rows.slice();
-  syncModuleOrderWithRows(merged);
+  const rawMerged = append && state.heatmapRowsRaw.length ? state.heatmapRowsRaw.concat(rows) : rows.slice();
+  state.heatmapRowsRaw = rawMerged;
+  syncModuleOrderWithRows(rawMerged);
+  const blacklistTokens = moduleBlacklistTokens();
+  let merged = filterRowsByModuleBlacklist(rawMerged, blacklistTokens);
   merged = applyModuleOrder(merged);
   state.heatmapRows = merged;
   const meta = { ...(payload?.meta || {}) };
@@ -2563,7 +2653,7 @@ async function startHeatmapTailFetch(baseParams, offset, requestId, fetchInit) {
   let nextOffset = Math.max(0, Number.isFinite(offset) ? Number(offset) : 0);
   try {
     while (requestId === heatmapRequestCounter) {
-      if (nextOffset <= state.heatmapRows.length) {
+      if (nextOffset <= state.heatmapRowsRaw.length) {
         await delay(LAZY_FETCH_DELAY_MS);
       }
       const params = new URLSearchParams(baseParams);
@@ -2657,6 +2747,42 @@ function applyModuleOrder(rows) {
   return withPosition.map((item) => item.row);
 }
 
+function moveModuleOrderByName(sourceName, targetName, placeAfter = false) {
+  if (!sourceName || !targetName || sourceName === targetName) {
+    return;
+  }
+  if (!state.heatmapRows.length) {
+    return;
+  }
+  syncModuleOrderWithRows(state.heatmapRows);
+  const order = Array.isArray(state.moduleOrder) ? state.moduleOrder.slice() : [];
+  const sourceIndex = order.indexOf(sourceName);
+  const targetIndex = order.indexOf(targetName);
+  if (sourceIndex === -1 || targetIndex === -1) {
+    return;
+  }
+  const focusedName =
+    state.stepTrendFocusedIndex != null &&
+    state.stepTrendFocusedIndex >= 0 &&
+    state.stepTrendFocusedIndex < state.heatmapRows.length
+      ? String(state.heatmapRows[state.stepTrendFocusedIndex].module)
+      : null;
+  order.splice(sourceIndex, 1);
+  let insertIndex = targetIndex + (placeAfter ? 1 : 0);
+  if (sourceIndex < targetIndex) {
+    insertIndex -= 1;
+  }
+  order.splice(insertIndex, 0, sourceName);
+  state.moduleOrder = order;
+  state.heatmapRows = applyModuleOrder(state.heatmapRows);
+  if (focusedName) {
+    const nextIndex = state.heatmapRows.findIndex((row) => String(row.module) === focusedName);
+    state.stepTrendFocusedIndex = nextIndex >= 0 ? nextIndex : null;
+  }
+  rerenderHeatmapFromCache();
+  renderStepTrendFromHeatmap();
+}
+
 function updateModuleNameList(rows) {
   const list = $("module-name-list");
   if (!list) return;
@@ -2722,15 +2848,63 @@ function renderStepTrendLegend(rows) {
   }
   legend.hidden = false;
   legend.innerHTML = "";
+  const clearDropIndicators = () => {
+    legend.querySelectorAll(".legend-entry").forEach((node) => {
+      delete node.dataset.dragOver;
+      delete node.dataset.drop;
+    });
+  };
+  const clearDragState = () => {
+    legend.querySelectorAll(".legend-entry").forEach((node) => {
+      delete node.dataset.dragOver;
+      delete node.dataset.drop;
+      node.classList.remove("dragging");
+    });
+  };
   rows.forEach((row, idx) => {
     const entry = document.createElement("button");
     entry.type = "button";
     entry.className = "legend-entry";
     entry.dataset.focused = state.stepTrendFocusedIndex === idx ? "true" : "false";
+    entry.setAttribute("draggable", "true");
+    entry.title = "Drag to reorder";
     entry.addEventListener("click", () => {
       state.stepTrendFocusedIndex = state.stepTrendFocusedIndex === idx ? null : idx;
       renderStepTrendLegend(rows);
       renderStepTrendFromHeatmap();
+    });
+    entry.addEventListener("dragstart", (event) => {
+      entry.classList.add("dragging");
+      if (event.dataTransfer) {
+        event.dataTransfer.effectAllowed = "move";
+        event.dataTransfer.setData("text/plain", String(row.module));
+      }
+    });
+    entry.addEventListener("dragend", () => {
+      clearDragState();
+    });
+    entry.addEventListener("dragover", (event) => {
+      event.preventDefault();
+      clearDropIndicators();
+      const rect = entry.getBoundingClientRect();
+      const isAfter = event.clientY - rect.top > rect.height / 2;
+      entry.dataset.dragOver = "true";
+      entry.dataset.drop = isAfter ? "after" : "before";
+      if (event.dataTransfer) {
+        event.dataTransfer.dropEffect = "move";
+      }
+    });
+    entry.addEventListener("dragleave", () => {
+      delete entry.dataset.dragOver;
+      delete entry.dataset.drop;
+    });
+    entry.addEventListener("drop", (event) => {
+      event.preventDefault();
+      const sourceName = event.dataTransfer?.getData("text/plain");
+      const targetName = String(row.module);
+      const placeAfter = entry.dataset.drop === "after";
+      clearDragState();
+      moveModuleOrderByName(sourceName, targetName, placeAfter);
     });
 
     const dot = document.createElement("span");
@@ -2821,8 +2995,8 @@ function renderStepTrendFromHeatmap() {
       scales: {
         x: {
           type: "category",
-          title: { display: true, text: "Module", color: "#94a3b8" },
-          ticks: { color: "#94a3b8", autoSkip: true, maxTicksLimit: 24 },
+          title: { display: false },
+          ticks: { display: false },
           grid: { color: "rgba(148, 163, 184, 0.15)" },
         },
         y: {
@@ -3172,10 +3346,7 @@ function attachEvents() {
   const heatmapStepInput = $("heatmap-step-input");
   const trendRefreshButton = $("trend-refresh");
   const heatmapRefreshButton = $("heatmap-refresh");
-  const moduleMoveSource = $("module-move-source");
-  const moduleMoveTarget = $("module-move-target");
-  const moduleMoveButton = $("module-move-btn");
-  const moduleOrderReset = $("module-order-reset");
+  const legendFilterInput = $("legend-filter");
   const rootButton = $("apply-root");
   const refreshButton = $("refresh-index");
 
@@ -3279,69 +3450,10 @@ function attachEvents() {
     });
   }
 
-  const applyModuleMove = () => {
-    const source = (moduleMoveSource?.value || "").trim();
-    const target = (moduleMoveTarget?.value || "").trim();
-    if (!source) {
-      return;
-    }
-    if (!state.heatmapRows.length) {
-      alert("Load a heatmap step before reordering modules.");
-      return;
-    }
-    syncModuleOrderWithRows(state.heatmapRows);
-    const order = Array.isArray(state.moduleOrder) ? state.moduleOrder.slice() : [];
-    const sourceIndex = order.indexOf(source);
-    if (sourceIndex === -1) {
-      alert("Source module not found in the current heatmap.");
-      return;
-    }
-    if (target && target === source) {
-      return;
-    }
-    order.splice(sourceIndex, 1);
-    let insertIndex = 0;
-    if (target) {
-      const targetIndex = order.indexOf(target);
-      insertIndex = targetIndex === -1 ? order.length : targetIndex + 1;
-    }
-    order.splice(insertIndex, 0, source);
-    state.moduleOrder = order;
-    state.heatmapRows = applyModuleOrder(state.heatmapRows);
-    rerenderHeatmapFromCache();
-    renderStepTrendFromHeatmap();
-  };
-
-  if (moduleMoveButton) {
-    moduleMoveButton.addEventListener("click", applyModuleMove);
-  }
-  if (moduleMoveSource) {
-    moduleMoveSource.addEventListener("keydown", (event) => {
-      if (event.key === "Enter") {
-        event.preventDefault();
-        applyModuleMove();
-      }
-    });
-  }
-  if (moduleMoveTarget) {
-    moduleMoveTarget.addEventListener("keydown", (event) => {
-      if (event.key === "Enter") {
-        event.preventDefault();
-        applyModuleMove();
-      }
-    });
-  }
-
-  if (moduleOrderReset) {
-    moduleOrderReset.addEventListener("click", () => {
-      if (!state.heatmapRows.length) {
-        return;
-      }
-      state.moduleOrder = [];
-      syncModuleOrderWithRows(state.heatmapRows);
-      state.heatmapRows = applyModuleOrder(state.heatmapRows);
-      rerenderHeatmapFromCache();
-      renderStepTrendFromHeatmap();
+  if (legendFilterInput) {
+    legendFilterInput.addEventListener("input", (event) => {
+      state.legendFilterQuery = event.target.value || "";
+      scheduleLegendFilterRefresh(false);
     });
   }
 
@@ -3407,6 +3519,10 @@ function updateHierarchyControls() {
   const searchInput = $("hierarchy-search");
   if (searchInput) {
     searchInput.value = state.nodeSearchQuery || "";
+  }
+  const blacklistInput = $("module-blacklist");
+  if (blacklistInput) {
+    blacklistInput.value = state.moduleBlacklistQuery || "";
   }
   normalizeHierarchyRankSelection();
   renderHierarchyRankOptions();
@@ -3498,6 +3614,83 @@ function nodeSearchQuery() {
   return (state.nodeSearchQuery || "").trim();
 }
 
+function moduleBlacklistQuery() {
+  return (state.moduleBlacklistQuery || "").trim();
+}
+
+function moduleBlacklistTokens() {
+  const query = moduleBlacklistQuery();
+  if (!query) {
+    return [];
+  }
+  return query
+    .split(/\s+/)
+    .map((token) => token.trim().toLowerCase())
+    .filter(Boolean);
+}
+
+function legendFilterQuery() {
+  return (state.legendFilterQuery || "").trim();
+}
+
+function legendFilterTokens() {
+  const query = legendFilterQuery();
+  if (!query) {
+    return [];
+  }
+  return query
+    .split(/\s+/)
+    .map((token) => token.trim().toLowerCase())
+    .filter(Boolean);
+}
+
+function isLegendMatch(label, tokens) {
+  if (!tokens || !tokens.length) {
+    return true;
+  }
+  const lowered = label ? String(label).toLowerCase() : "";
+  if (!lowered) {
+    return false;
+  }
+  return tokens.some((token) => lowered.includes(token));
+}
+
+function isModuleBlacklisted(name, tokens) {
+  const safeName = name ? String(name).toLowerCase() : "";
+  if (!safeName || !tokens || !tokens.length) {
+    return false;
+  }
+  return tokens.some((token) => safeName.includes(token));
+}
+
+function filterRowsByModuleBlacklist(rows, tokens) {
+  const list = Array.isArray(rows) ? rows : [];
+  if (!tokens || !tokens.length) {
+    return list.slice();
+  }
+  return list.filter((row) => row && row.module && !isModuleBlacklisted(row.module, tokens));
+}
+
+function applyModuleBlacklistToHeatmap() {
+  const rawRows = Array.isArray(state.heatmapRowsRaw) ? state.heatmapRowsRaw : [];
+  const blacklistTokens = moduleBlacklistTokens();
+  let filtered = filterRowsByModuleBlacklist(rawRows, blacklistTokens);
+  filtered = applyModuleOrder(filtered);
+  state.heatmapRows = filtered;
+  if (state.heatmapMeta) {
+    state.heatmapMeta = { ...state.heatmapMeta, returned_rows: filtered.length };
+  }
+  if (!rawRows.length) {
+    renderHeatmap(null);
+    return;
+  }
+  renderHeatmap({
+    rows: filtered,
+    ranks: state.heatmapRanks || [],
+    meta: state.heatmapMeta || null,
+  });
+}
+
 function trendSeriesForCurrentView(allSeries) {
   const series = Array.isArray(allSeries) ? allSeries : [];
   if (!series.length) return [];
@@ -3510,6 +3703,7 @@ function trendSeriesForCurrentView(allSeries) {
       .map((token) => token.trim().toLowerCase())
       .filter(Boolean);
   }
+  const blacklistTokens = moduleBlacklistTokens();
 
   const hierarchyPath =
     state.hierarchyEnabled && typeof state.hierarchyCurrentPath === "string"
@@ -3525,6 +3719,10 @@ function trendSeriesForCurrentView(allSeries) {
     const name = String(item.module);
     const lowered = name.toLowerCase();
     const isActiveRoot = !item.rootId || item.rootId === state.activeSessionId;
+
+    if (blacklistTokens.length && isModuleBlacklisted(lowered, blacklistTokens)) {
+      return false;
+    }
 
     // 对非当前 root 的数据不做本地层级/Rank 过滤，保持它们各自的服务器端过滤结果。
     if (!isActiveRoot) {
@@ -3589,6 +3787,57 @@ function scheduleNodeFilterRefresh(immediate = false) {
   }, NODE_SEARCH_DEBOUNCE_MS);
 }
 
+function refreshModuleBlacklistData() {
+  applyModuleBlacklistToHeatmap();
+  if (state.trendSeries && state.trendSeries.length) {
+    rerenderTrendFromCache();
+  } else {
+    renderHierarchyNodes();
+  }
+}
+
+function scheduleModuleBlacklistRefresh(immediate = false) {
+  if (moduleBlacklistRefreshTimer !== null && typeof window !== "undefined") {
+    window.clearTimeout(moduleBlacklistRefreshTimer);
+    moduleBlacklistRefreshTimer = null;
+  }
+  if (immediate || typeof window === "undefined") {
+    refreshModuleBlacklistData();
+    return;
+  }
+  moduleBlacklistRefreshTimer = window.setTimeout(() => {
+    moduleBlacklistRefreshTimer = null;
+    refreshModuleBlacklistData();
+  }, NODE_SEARCH_DEBOUNCE_MS);
+}
+
+function refreshLegendFilter() {
+  if (!state.trendChart) {
+    if (!legendFilterTokens().length) {
+      state.legendFilterSnapshot = null;
+    }
+    return;
+  }
+  applyLegendFilter(state.trendChart);
+  applyTrendHighlight(state.trendChart);
+  renderTrendLegend(state.trendChart);
+}
+
+function scheduleLegendFilterRefresh(immediate = false) {
+  if (legendFilterRefreshTimer !== null && typeof window !== "undefined") {
+    window.clearTimeout(legendFilterRefreshTimer);
+    legendFilterRefreshTimer = null;
+  }
+  if (immediate || typeof window === "undefined") {
+    refreshLegendFilter();
+    return;
+  }
+  legendFilterRefreshTimer = window.setTimeout(() => {
+    legendFilterRefreshTimer = null;
+    refreshLegendFilter();
+  }, NODE_SEARCH_DEBOUNCE_MS);
+}
+
 function renderHierarchyNodes() {
   const list = $("hierarchy-node-list");
   if (!list) return;
@@ -3615,12 +3864,16 @@ function renderHierarchyNodes() {
       .split(/\s+/)
       .map((token) => token.trim().toLowerCase())
       .filter(Boolean);
-    const filtered = tokens.length
+    const blacklistTokens = moduleBlacklistTokens();
+    const filteredByQuery = tokens.length
       ? state.trendModules.filter((entry) => {
           const lowered = entry.module.toLowerCase();
           return tokens.every((token) => lowered.includes(token));
         })
       : state.trendModules.slice();
+    const filtered = blacklistTokens.length
+      ? filteredByQuery.filter((entry) => !isModuleBlacklisted(entry.module, blacklistTokens))
+      : filteredByQuery;
     if (!filtered.length) {
       const empty = document.createElement("div");
       empty.className = "hierarchy-empty";
@@ -3924,11 +4177,18 @@ function attachHierarchyEvents() {
 
   const resetBtn = $("hierarchy-reset");
   const searchInput = $("hierarchy-search");
+  const blacklistInput = $("module-blacklist");
   if (searchInput) {
     searchInput.addEventListener("input", (event) => {
       state.nodeSearchQuery = event.target.value || "";
       renderHierarchyNodes();
       scheduleNodeFilterRefresh(false);
+    });
+  }
+  if (blacklistInput) {
+    blacklistInput.addEventListener("input", (event) => {
+      state.moduleBlacklistQuery = event.target.value || "";
+      scheduleModuleBlacklistRefresh(false);
     });
   }
   if (resetBtn) {
